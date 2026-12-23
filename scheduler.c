@@ -30,14 +30,27 @@ void Handler(int signum);
 void ResumeProcess()
 {
     printf("Procss with pid %d\n is resumed",pcbPointer->pid);
-    kill(pcbPointer->pid,SIGCONT);
     pcbPointer->state=Running;
+    kill(pcbPointer->pid,SIGCONT);
 }
 
 void Alarm_Handler(int signum)
 {
+    int stat_loc;
     printf("From the alarm handler\n");
+    if (pcbPointer->state==Finished)
+        return;
     kill(pcbPointer->pid,SIGSTOP);
+    //Wait until it has really stopped. If it was just finishing, it may have exited instead
+    if (waitpid(pcbPointer->pid,&stat_loc,WUNTRACED)>0 && WIFEXITED(stat_loc))
+        pcbPointer->state=Finished;
+}
+
+//SIGUSR1 and SIGALRM are blocked except while waiting here, so they can't arrive at a bad moment and get lost
+sigset_t waitMask;
+void WaitForSignal()
+{
+    sigsuspend(&waitMask);
 }
 
 
@@ -46,6 +59,11 @@ int main(int argc, char * argv[])
     initClk();
     signal(SIGUSR1,Handler);
     signal(SIGALRM, Alarm_Handler);
+    sigset_t blocked;
+    sigemptyset(&blocked);
+    sigaddset(&blocked,SIGUSR1);
+    sigaddset(&blocked,SIGALRM);
+    sigprocmask(SIG_BLOCK,&blocked,&waitMask);
 
     //Definitions
     int receive;
@@ -120,7 +138,8 @@ int main(int argc, char * argv[])
         while (pcount!=0)
         {
             printf("\nCurrent time = %d", getClk());
-            receive = msgrcv(msgqid, &message, sizeof(message.mData), 0, IPC_NOWAIT);
+            //If the ready queue is empty, wait for the next process instead of running nothing
+            receive = msgrcv(msgqid, &message, sizeof(message.mData), 0, getlength(&HPF_readyQueue)==0 ? 0 : IPC_NOWAIT);
             while (receive != -1)
             {
                 pData = message.mData;
@@ -138,6 +157,8 @@ int main(int argc, char * argv[])
                 receive = msgrcv(msgqid, &message, sizeof(message.mData), 0, IPC_NOWAIT);
                 
             }
+            if (getlength(&HPF_readyQueue)==0)  //nothing arrived, try again
+                continue;
             pData=pop(&HPF_readyQueue);
             //find the pcb of the deueued process
             pcbFind = find(pData.id);
@@ -162,7 +183,7 @@ int main(int argc, char * argv[])
                 char *argv[] = { "./process.out",buf, 0 };
                 execve(argv[0], &argv[0], NULL);
             }
-            sleep(1000);
+            WaitForSignal();
             //Update pcb and calculate the process data after finishing it
             pcbPointer->executionTime=pData.runningtime;    
             pcbPointer->waitingTime=getClk()-(pData.arrivaltime)-(pcbPointer->executionTime);
@@ -207,9 +228,10 @@ int main(int argc, char * argv[])
             printf("\nPCB created for process with Pid = %d\n",pData.id);
         }
 
-        while(getlength(&SRTN_readyQueue)!=0)
+        while(getlength(&SRTN_readyQueue)!=0 || pcount!=0)
         {
-            receive = msgrcv(msgqid, &message, sizeof(message.mData), 0, IPC_NOWAIT);
+            //If the ready queue is empty, wait for the next process instead of running nothing
+            receive = msgrcv(msgqid, &message, sizeof(message.mData), 0, getlength(&SRTN_readyQueue)==0 ? 0 : IPC_NOWAIT);
             while(receive!=-1)
             {
                 printf("\n Current time is: %d\n", getClk());
@@ -228,6 +250,8 @@ int main(int argc, char * argv[])
                 receive = msgrcv(msgqid, &message, sizeof(message.mData), 0, IPC_NOWAIT);
             }
 
+            if (getlength(&SRTN_readyQueue)==0)  //nothing arrived, try again
+                continue;
             pData = pop (&SRTN_readyQueue);
             if(pData.id==-1){  //if the process is finished skip this iteration 
                 continue;
@@ -242,7 +266,7 @@ int main(int argc, char * argv[])
                 ResumeProcess();
                 printf("\nCurrent time is: %d\n", getClk());
                 alarm(1); 
-                sleep(50);
+                WaitForSignal();
 
                 if(pcbPointer->state!=Finished)
                 {
@@ -295,7 +319,7 @@ int main(int argc, char * argv[])
                 printf("\nAt time %d process %d started arr %d total %d remain %d wait %d\n", getClk(), pData.id, pData.arrivaltime, pData.runningtime, pcbPointer->remainingTime, pcbPointer->waitingTime);
                 fprintf(logFile, "At time %d process %d started arr %d total %d remain %d wait %d\n", getClk(), pData.id, pData.arrivaltime, pData.runningtime, pcbPointer->remainingTime, pcbPointer->waitingTime);
                 alarm(1);
-                sleep(50);  
+                WaitForSignal();  
 
                 if(pcbPointer->state!=Finished)
                 {
@@ -366,7 +390,8 @@ int main(int argc, char * argv[])
         
         while(getQueueSize(&RR_readyQueue)!=0 || pcount!=0)
         {   
-            receive = msgrcv(msgqid, &message, sizeof(message.mData), 0, IPC_NOWAIT);
+            //If the ready queue is empty, wait for the next process instead of running nothing
+            receive = msgrcv(msgqid, &message, sizeof(message.mData), 0, getQueueSize(&RR_readyQueue)==0 ? 0 : IPC_NOWAIT);
             printf("from the receive at the end of the while loop %d\n",receive);
             while(receive!=-1)
             {
@@ -394,6 +419,8 @@ int main(int argc, char * argv[])
             }
             
             sscanf(argv[3], "%d", &quantum);
+            if (getQueueSize(&RR_readyQueue)==0)  //nothing arrived, try again
+                continue;
             dequeue(&RR_readyQueue, &pData); //dequeue a process to run
             if(pData.id==-1){  //if the process is finished skip this iteration 
                 continue;
@@ -413,7 +440,7 @@ int main(int argc, char * argv[])
                 ResumeProcess();
                 printf("\nCurrent time before alarm is: %d\n", getClk());
                 alarm(quantum);
-                sleep(50);
+                WaitForSignal();
                 printf("\nCurrent time after alarm is: %d\n", getClk());
 
                 
@@ -481,7 +508,7 @@ int main(int argc, char * argv[])
                 
                 
                 alarm(quantum);
-                sleep(500);
+                WaitForSignal();
                 printf("\nCurrent time after alarm is: %d\n", getClk());
                 
                 //Update PCB
@@ -490,36 +517,11 @@ int main(int argc, char * argv[])
                 {
                     printf("Not Finished\n");
                     enqueue(&RR_readyQueue,&pData);
-                    if (pcbPointer->remainingTime>quantum)
-                    {
-                        
-                        pcbPointer->executionTime+=quantum;
-                        pcbPointer->state=Waiting;
-                        pcbPointer->remainingTime-=quantum;
-                        fprintf(logFile, "At time %d process %d stopped arr %d total %d remain %d wait %d\n", getClk(), pData.id, pData.arrivaltime, pData.runningtime, pcbPointer->remainingTime, pcbPointer->waitingTime);
-                        
-                    }
-                    else 
-                    {
-                        pcbPointer->executionTime += pcbPointer->remainingTime;
-                        pcbPointer->remainingTime=0;
-                        int TA = getClk()-(pData.arrivaltime);
-                        double WTA=(double)TA/pData.runningtime;
-                        fprintf(logFile, "2At time %d process %d finished arr %d total %d remain %d wait %d TA %d WTA %.2f\n", 
-                            getClk(), pData.id, pData.arrivaltime, pData.runningtime, pcbPointer->remainingTime, pcbPointer->waitingTime, TA, WTA);
-                        sum_WTA+=WTA;
-                        WTAArray[pData.id] = WTA;
-                        sum_Waiting+=pcbPointer->waitingTime;
-                        sum_RunningTime+=pcbPointer->executionTime;
-
-                        //Deallocate memory for the finished process
-                        int size = pow(2,ceil(log(pData.sizeP)/log(2)));
-                        DeAllocate_memory(pcbPointer->mem_address,size);
-                        fprintf(sizeP, "\nAt time %d deallocated %d bytes for process %d from %d to %d\n", getClk(), pData.sizeP, pData.id, pcbPointer->mem_address, pcbPointer->mem_address+size-1);
-                        pData.id=-1;
-
-
-                    }
+                    //If the quantum ends just before the process does, nothing remains and it finishes when resumed
+                    pcbPointer->executionTime+=quantum;
+                    pcbPointer->state=Waiting;
+                    pcbPointer->remainingTime-=quantum;
+                    fprintf(logFile, "At time %d process %d stopped arr %d total %d remain %d wait %d\n", getClk(), pData.id, pData.arrivaltime, pData.runningtime, pcbPointer->remainingTime, pcbPointer->waitingTime);
                     
                 }
                 else
@@ -580,7 +582,8 @@ int main(int argc, char * argv[])
         while (pcount!=0)
         {
             printf("\nThe current time = %d\n", getClk());
-            receive = msgrcv(msgqid, &message, sizeof(message.mData), 0, IPC_NOWAIT);
+            //If the ready queue is empty, wait for the next process instead of running nothing
+            receive = msgrcv(msgqid, &message, sizeof(message.mData), 0, getlength(&SJF_readyQueue)==0 ? 0 : IPC_NOWAIT);
             while (receive != -1)
             {
                 pData = message.mData;
@@ -604,6 +607,8 @@ int main(int argc, char * argv[])
                 receive = msgrcv(msgqid, &message, sizeof(message.mData), 0, IPC_NOWAIT);
                 
             }
+            if (getlength(&SJF_readyQueue)==0)  //nothing arrived, try again
+                continue;
             pData=pop(&SJF_readyQueue);
             //find the pcb of the poped process
             pcbFind = find(pData.id);
@@ -628,7 +633,7 @@ int main(int argc, char * argv[])
                 char *argv[] = { "./process.out",buf, 0 };
                 execve(argv[0], &argv[0], NULL);
             }
-            sleep(50);
+            WaitForSignal();
             //Update pcb and calculate the process data after finishing it
             pcbPointer->executionTime=pData.runningtime;
             pcbPointer->waitingTime=getClk()-(pData.arrivaltime)-(pcbPointer->executionTime);
@@ -673,10 +678,14 @@ int main(int argc, char * argv[])
 
 void Handler(int signum)
 {
+    alarm(0);  //the time slice ends with the process
     printf("Handler started\n");
     printf("from sig child pid is %d\n",pcbPointer->pid);
     int pid,stat_loc;
-    pid = wait(&stat_loc);
+    kill(pcbPointer->pid,SIGCONT);  //it may have been stopped just before it could exit
+    pid = waitpid(pcbPointer->pid,&stat_loc,0);
+    if (pid==-1)  //already handled in Alarm_Handler
+        return;
     t2=getClk();
     if(WIFEXITED(stat_loc)){
         if(WEXITSTATUS(stat_loc)==0)

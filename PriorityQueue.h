@@ -57,7 +57,7 @@ void push(PQueue *h, int priority, struct processData data)
         // Traverse the list and find a 
         // position to insert new node 
         while (start->next != NULL && 
-               start->next->priority < priority) { 
+               start->next->priority <= priority) {  //equal priorities stay in arrival order
             start = start->next; 
         } 
   
@@ -83,6 +83,7 @@ struct processData pop(PQueue *h)
     nodePQ* temp = h->head; 
     h->head = h->head->next; 
     h->length--;
+    free(temp);
     return data;
 } 
 

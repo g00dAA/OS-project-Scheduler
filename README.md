@@ -13,8 +13,8 @@ We built it as a team of four for the course Operating Systems (CIE 302, Fall 20
 - **Real processes:** `fork`/`execve`, `SIGSTOP`/`SIGCONT` for preemption, `SIGALRM` for time slices and `SIGUSR1` when
   a process finishes.
 - **System V IPC:** a message queue delivers arriving processes to the scheduler, and shared memory holds the clock.
-- **Buddy memory allocation** for RR and SJF: 1,024 bytes, split into blocks of 32 to 256 bytes and merged again when
-  they are freed.
+- **Buddy memory allocation:** 1,024 bytes, split into blocks of 32 to 256 bytes and merged again when they are freed.
+  A process that doesn't fit waits until enough memory is free.
 - **Our own data structures:** a queue, a priority queue and a linked list of process control blocks (PCBs).
 
 ## How it works
@@ -70,25 +70,22 @@ One run of each algorithm on the included `processes.txt` (GCC 15, December 2026
 
 | Algorithm | Average weighted turnaround | Average waiting (s) | CPU utilization |
 |---|---|---|---|
-| HPF | 1.88 | 3.25 | 97.37% |
-| **SRTN** | **1.33** | **2.25** | 97.37% |
-| RR, quantum 2 | 2.39 | 6.25 | 94.87% |
-| SJF | 2.04 | 4.00 | 94.87% |
+| HPF | 1.95 | 3.50 | 97.37% |
+| **SRTN** | **1.37** | **2.75** | 94.87% |
+| RR, quantum 2 | 2.35 | 5.75 | 97.37% |
+| SJF | 2.03 | 3.75 | 97.37% |
 
 Weighted turnaround is the turnaround time divided by the running time, so lower is better and 1.00 means no waiting.
-The average waiting times are calculated from the "finished" lines in `scheduler.log`.
 
 - **SRTN does best** because it interrupts the long process 1 to finish the short processes 2 and 3 first.
 - **HPF and SJF run the processes in the same order here** (1, 3, 2, 4). The gap between them comes from the clock,
   which only counts whole seconds, so each time can be off by about a second.
 
-## Known limitations
+## Limitations
 
-- **Two values in `scheduler.pref` are unreliable:** the average waiting time for RR (it adds a process's waiting time
-  again at every resume) and the standard deviation of the weighted turnaround (its array is indexed incorrectly).
-- **Memory requests of 16 bytes or less aren't supported.** Process 4 in the sample asks for 14 bytes and, under RR,
-  gets an address range that overlaps process 1.
-- **HPF and SRTN don't use the memory allocator.**
+- **All times are whole seconds**, so results vary slightly between runs.
+- **A process can use at most 256 bytes**, the largest memory block. Larger requests are rejected and noted in
+  `memory.log`.
 
 ## Changes in this fork
 
@@ -100,6 +97,13 @@ The original is from 2021/22. In December 2026, these problems were fixed:
 - **Processes that finish exactly when their time slice ends are handled.** RR could run such a process twice, and
   then skip later ones or never end. A rarer case could freeze the scheduler. It now handles signals only while it is
   waiting for them, and makes sure that a process has really stopped before it continues.
+- **All four algorithms use the memory allocator.** It used to be only RR and SJF. Requests of 16 bytes or less now
+  work, and full memory is handled; before, processes could get overlapping addresses.
+- **The statistics are correct.** RR counted waiting time several times, and the standard deviation used wrong values.
+- **SRTN and equal priorities:** SRTN compared outdated remaining times and could pick the wrong process. Processes
+  with equal priority now run in the order they arrived.
+- **Less duplicated code:** the four algorithms share the code for receiving, starting, stopping and finishing
+  processes.
 
 ## Team
 

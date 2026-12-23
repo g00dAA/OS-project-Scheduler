@@ -50,14 +50,6 @@ make run
 
 Then choose an algorithm: 1 for HPF, 2 for SRTN, 3 for RR (it also asks for the quantum) or 4 for SJF.
 
-**GCC 15 or newer:** `make` fails with an error about `bool`, because it is a keyword in the C standard that GCC now
-uses by default. Select an older standard first:
-
-```bash
-sed -i 's/gcc /gcc -std=gnu17 /' Makefile
-make
-```
-
 **Workload:** each line of `processes.txt` holds an ID, arrival time, running time, priority (a lower number is more
 important) and memory size, separated by tabs. `./test_generator.out` writes a random one. `make clean` also deletes
 `processes.txt`.
@@ -78,10 +70,10 @@ One run of each algorithm on the included `processes.txt` (GCC 15, December 2026
 
 | Algorithm | Average weighted turnaround | Average waiting (s) | CPU utilization |
 |---|---|---|---|
-| HPF | 2.04 | 4.00 | 94.87% |
-| **SRTN** | **1.37** | **2.75** | 94.87% |
-| RR, quantum 2 | 2.57 | 7.00 | 94.87% |
-| SJF | 1.88 | 3.25 | 97.37% |
+| HPF | 1.88 | 3.25 | 97.37% |
+| **SRTN** | **1.33** | **2.25** | 97.37% |
+| RR, quantum 2 | 2.39 | 6.25 | 94.87% |
+| SJF | 2.04 | 4.00 | 94.87% |
 
 Weighted turnaround is the turnaround time divided by the running time, so lower is better and 1.00 means no waiting.
 The average waiting times are calculated from the "finished" lines in `scheduler.log`.
@@ -92,14 +84,22 @@ The average waiting times are calculated from the "finished" lines in `scheduler
 
 ## Known limitations
 
-- **Idle time between processes isn't handled.** If every process finishes before the next one arrives, HPF and SJF
-  crash, SRTN ends early and skips the remaining processes, and RR runs the previous process again. Random workloads
-  from `test_generator` can trigger this.
 - **Two values in `scheduler.pref` are unreliable:** the average waiting time for RR (it adds a process's waiting time
   again at every resume) and the standard deviation of the weighted turnaround (its array is indexed incorrectly).
 - **Memory requests of 16 bytes or less aren't supported.** Process 4 in the sample asks for 14 bytes and, under RR,
   gets an address range that overlaps process 1.
 - **HPF and SRTN don't use the memory allocator.**
+
+## Changes in this fork
+
+The original is from 2021/22. In December 2026, these problems were fixed:
+
+- **It compiles with current GCC versions.** GCC 15 rejected the project's own definition of `bool`.
+- **Idle time is handled.** When no process is ready, the scheduler now waits for the next one. Before, HPF and SJF
+  crashed and SRTN ended early.
+- **Processes that finish exactly when their time slice ends are handled.** RR could run such a process twice, and
+  then skip later ones or never end. A rarer case could freeze the scheduler. It now handles signals only while it is
+  waiting for them, and makes sure that a process has really stopped before it continues.
 
 ## Team
 
